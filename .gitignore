@@ -1,0 +1,29 @@
+# Ignore build directories and CMake artifacts
+/build/
+cmake-build-*/
+CMakeFiles/
+CMakeCache.txt
+cmake_install.cmake
+Makefile
+build.ninja
+rules.ninja
+compile_commands.json
+Testing/
+
+# Ignore executables and object files
+*.o
+*.obj
+*.exe
+*.out
+*.a
+*.so
+*.dylib
+*.dll
+robot_vision
+
+# Ignore logs and temporary files
+*.log
+*.tmp
+*.swp
+*~
+.DS_Store
