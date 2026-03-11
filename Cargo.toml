@@ -1,0 +1,16 @@
+[package]
+name = "robot_vision_rust"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+# OpenCV binding cho Rust
+opencv = { version = "0.98.1", features = ["clang-runtime"] }
+# RealSense binding
+realsense-rust = "1.3.0"
+# Tiện ích
+anyhow = "1.0"
+
+[build-dependencies]
+# Không cần build script phức tạp, các binding tự động link
+
