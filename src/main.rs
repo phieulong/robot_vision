@@ -45,34 +45,36 @@ fn rotation_matrix_to_euler_angles(r: &Mat) -> Result<(f64, f64, f64)> {
 
 fn main() -> Result<()> {
     // =====================================================================
-    // CHƯƠNG TRÌNH PHÁT HIỆN APRILTAG VÀ TÍNH TOÁN CÁC THÔNG SỐ QUAN TRỌNG
+    // CHƯƠNG TRÌNH APRILTAG CHO ỨNG DỤNG DOCKING (NEO ĐẬU/GHÉP NỐI)
     // =====================================================================
     //
     // Chương trình này đọc dữ liệu từ camera Intel RealSense, phát hiện
-    // AprilTag markers (36h11), và tính toán 3 thông số chính:
+    // AprilTag markers (36h11), và tính toán 3 thông số QUAN TRỌNG cho DOCKING:
     //
     // 1. DISTANCE (Khoảng cách):
     //    - Khoảng cách từ camera đến marker (theo trục Z)
+    //    - Dùng để: Robot TIẾN/LÙI đến vị trí đúng
     //    - Đơn vị: centimeters (cm)
     //    - Biến: smooth_tz
     //
-    // 2. CENTER LATERAL OFFSET (Độ lệch ngang):
+    // 2. LATERAL OFFSET (Độ lệch ngang):
     //    - Độ lệch ngang của marker so với tâm camera (theo trục X)
-    //    - Giá trị dương (+): marker ở bên PHẢI tâm camera
-    //    - Giá trị âm (-): marker ở bên TRÁI tâm camera
-    //    - Đơn vị: centimeters (cm)
+    //    - Dùng để: Robot RẼ TRÁI/PHẢI để căn chỉnh
+    //    - Giá trị dương (+): marker ở bên PHẢI → rẽ phải
+    //    - Giá trị âm (-): marker ở bên TRÁI → rẽ trái
+    //    - Đơn vị: millimeters (mm) - độ chính xác cao cho docking
+    //    - YÊU CẦU: ±2mm để docking thành công
     //    - Biến: smooth_tx
     //
-    // 3. LATERAL ANGLE / PITCH (Góc nghiêng):
-    //    - Góc nghiêng của marker theo trục Y (lên/xuống)
-    //    - Góc này cho biết marker có nghiêng lên hay xuống
+    // 3. PITCH ANGLE (Góc surface - nghiêng bề mặt):
+    //    - Góc xoay của marker quanh trục Y (nghiêng lên/xuống)
+    //    - Dùng để: Robot ĐIỀU CHỈNH GÓC để bề mặt song song khi ghép nối
+    //    - Giá trị dương (+): marker nghiêng LÊN (phần trên xa hơn)
+    //    - Giá trị âm (-): marker nghiêng XUỐNG (phần dưới xa hơn)
+    //    - 0° = marker hoàn toàn SONG SONG với camera (lý tưởng cho docking)
+    //    - YÊU CẦU: ±3° để docking thành công
     //    - Đơn vị: degrees (độ)
     //    - Biến: smooth_pitch
-    //
-    // Bổ sung: SURFACE ANGLE (Góc bề mặt)
-    //    - Góc giữa mặt phẳng marker và mặt phẳng camera
-    //    - 0° = song song, 90° = vuông góc
-    //    - Biến: smooth_surface_angle
     //
     // Tất cả các giá trị được làm mượt (smoothing) với alpha = 0.3
     // để giảm nhiễu và tạo hiển thị ổn định hơn.
@@ -133,15 +135,11 @@ fn main() -> Result<()> {
     highgui::named_window("RealSense Color", highgui::WINDOW_AUTOSIZE)?;
     highgui::named_window("RealSense Depth", highgui::WINDOW_AUTOSIZE)?;
 
-    // Smoothing parameters
+    // Smoothing parameters cho DOCKING
     let alpha = 0.3_f64;
-    let mut smooth_tx = 0.0;
-    let mut smooth_ty = 0.0;
-    let mut smooth_tz = 0.0;
-    let mut smooth_roll = 0.0;
-    let mut smooth_pitch = 0.0;
-    let mut smooth_yaw = 0.0;
-    let mut smooth_surface_angle = 0.0;
+    let mut smooth_tx = 0.0;      // Lateral Offset
+    let mut smooth_tz = 0.0;      // Distance
+    let mut smooth_pitch = 0.0;   // Pitch angle (góc surface)
     let mut first_detection = true;
 
     println!("Starting main loop...");
@@ -270,19 +268,18 @@ fn main() -> Result<()> {
                     2,
                 )?;
 
-                // ===== CHUYỂN ĐỔI VỊ TRÍ SANG CM =====
+                // ===== CHUYỂN ĐỔI VỊ TRÍ =====
                 // raw_tx: độ lệch NGANG so với trung tâm camera (Lateral Offset)
+                //   - Đơn vị: MILLIMETERS (mm) cho độ chính xác cao
                 //   - Giá trị dương: marker ở bên PHẢI camera
                 //   - Giá trị âm: marker ở bên TRÁI camera
-                let raw_tx = tvec[0] * 100.0;
+                let raw_tx = tvec[0] * 1000.0;  // Chuyển sang mm
 
-                // raw_ty: độ lệch DỌC so với trung tâm camera (Vertical Offset)
-                //   - Giá trị dương: marker ở phía DƯỚI trung tâm
-                //   - Giá trị âm: marker ở phía TRÊN trung tâm
-                let raw_ty = tvec[1] * 100.0;
+                // _raw_ty: độ lệch DỌC (không dùng cho docking)
+                let _raw_ty = tvec[1] * 1000.0;
 
                 // raw_tz: KHOẢNG CÁCH từ camera đến marker (Distance/Depth)
-                //   - Đây là độ sâu thực tế theo trục Z
+                //   - Đơn vị: CENTIMETERS (cm)
                 let raw_tz = tvec[2] * 100.0;
 
                 // ===== CHUYỂN ĐỔI ROTATION VECTOR SANG EULER ANGLES =====
@@ -290,41 +287,41 @@ fn main() -> Result<()> {
                 let mut jacobian = core::no_array();
                 calib3d::rodrigues(&rvec, &mut r_mat, &mut jacobian)?;
 
-                let (raw_roll, raw_pitch, raw_yaw) = rotation_matrix_to_euler_angles(&r_mat)?;
-                // raw_roll: xoay quanh trục X (nghiêng trái/phải)
-                // raw_pitch: xoay quanh trục Y (nghiêng lên/xuống) - GÓC LATERAL ANGLE
-                // raw_yaw: xoay quanh trục Z (xoay theo chiều kim đồng hồ)
+                let (_raw_roll, raw_pitch, _raw_yaw) = rotation_matrix_to_euler_angles(&r_mat)?;
+                // _raw_roll: xoay quanh trục X (nghiêng trái/phải) - không dùng cho docking
+                // raw_pitch: xoay quanh trục Y (nghiêng lên/xuống) - QUAN TRỌNG cho DOCKING!
+                //   - ĐÂY LÀ GÓC SURFACE (góc bề mặt)
+                //   - 0° = marker song song với camera (lý tưởng)
+                //   - (+) = nghiêng lên (phần trên xa hơn)
+                //   - (-) = nghiêng xuống (phần dưới xa hơn)
+                // _raw_yaw: góc xoay tròn (không dùng cho docking)
 
-                // ===== TÍNH GÓC BỀ MẶT (SURFACE ANGLE) =====
-                // Góc giữa mặt phẳng marker và mặt phẳng camera
-                // 0° = song song với camera, 90° = vuông góc với camera
-                let v = (raw_roll * PI / 180.0).cos().abs()
-                    * (raw_pitch * PI / 180.0).cos().abs();
-                let v = v.min(1.0).max(-1.0);
-                let raw_surface_angle = v.acos() * 180.0 / PI;
-
-                // Smoothing
+                // ===== SMOOTHING cho 3 THÔNG SỐ DOCKING =====
                 if first_detection {
                     smooth_tx = raw_tx;
-                    smooth_ty = raw_ty;
                     smooth_tz = raw_tz;
-                    smooth_roll = raw_roll;
                     smooth_pitch = raw_pitch;
-                    smooth_yaw = raw_yaw;
-                    smooth_surface_angle = raw_surface_angle;
                     first_detection = false;
                 } else {
                     smooth_tx = alpha * raw_tx + (1.0 - alpha) * smooth_tx;
-                    smooth_ty = alpha * raw_ty + (1.0 - alpha) * smooth_ty;
                     smooth_tz = alpha * raw_tz + (1.0 - alpha) * smooth_tz;
-                    smooth_roll = alpha * raw_roll + (1.0 - alpha) * smooth_roll;
                     smooth_pitch = alpha * raw_pitch + (1.0 - alpha) * smooth_pitch;
-                    smooth_yaw = alpha * raw_yaw + (1.0 - alpha) * smooth_yaw;
-                    smooth_surface_angle = alpha * raw_surface_angle + (1.0 - alpha) * smooth_surface_angle;
                 }
 
-                // Hiển thị thông tin chính: Distance, Lateral Offset, Pitch
+                // ===== HIỂN THỊ 3 THÔNG SỐ DOCKING =====
                 let tag_id = marker_ids.get(i)?;
+
+                // Kiểm tra trạng thái docking
+                let lateral_ok = smooth_tx.abs() <= 2.0;     // ±2mm
+                let pitch_ok = smooth_pitch.abs() <= 3.0;    // ±3° (góc surface)
+                let docking_ready = lateral_ok && pitch_ok;
+
+                // Màu hiển thị theo trạng thái
+                let status_color = if docking_ready {
+                    Scalar::new(0.0, 255.0, 0.0, 0.0)  // Xanh lá = READY
+                } else {
+                    Scalar::new(0.0, 165.0, 255.0, 0.0)  // Cam = ADJUSTING
+                };
 
                 // Dòng 1: Tag ID và Distance (khoảng cách)
                 let text1 = format!("Tag {} | Distance: {:.1} cm", tag_id, smooth_tz);
@@ -333,59 +330,79 @@ fn main() -> Result<()> {
                     &text1,
                     Point::new(10, 30),
                     imgproc::FONT_HERSHEY_SIMPLEX,
-                    0.6,
-                    Scalar::new(0.0, 255.0, 0.0, 0.0),
+                    0.7,
+                    Scalar::new(255.0, 255.0, 255.0, 0.0),  // Trắng
                     2,
                     imgproc::LINE_8,
                     false,
                 )?;
 
-                // Dòng 2: Center Lateral Offset (độ lệch ngang so với trung tâm)
-                let text2 = format!("Lateral Offset: {:.1} cm", smooth_tx);
+                // Dòng 2: Lateral Offset (độ lệch ngang) - ĐỘ CHÍNH XÁC CAO
+                let lateral_status = if lateral_ok { "OK" } else { "" };
+                let text2 = format!("Lateral: {:.2} mm {}", smooth_tx, lateral_status);
                 imgproc::put_text(
                     &mut color_mat,
                     &text2,
                     Point::new(10, 60),
                     imgproc::FONT_HERSHEY_SIMPLEX,
-                    0.6,
-                    Scalar::new(0.0, 255.0, 0.0, 0.0),
+                    0.7,
+                    if lateral_ok {
+                        Scalar::new(0.0, 255.0, 0.0, 0.0)  // Xanh = OK
+                    } else {
+                        Scalar::new(0.0, 165.0, 255.0, 0.0)  // Cam = Cần điều chỉnh
+                    },
                     2,
                     imgproc::LINE_8,
                     false,
                 )?;
 
-                // Dòng 3: Lateral Angle (Pitch - góc nghiêng)
-                let text3 = format!("Pitch Angle: {:.1} deg", smooth_pitch);
+                // Dòng 3: Pitch Angle (góc surface) - ĐỘ CHÍNH XÁC CAO
+                let pitch_status = if pitch_ok { "OK" } else { "" };
+                let text3 = format!("Pitch (Surface): {:.2} deg {}", smooth_pitch, pitch_status);
                 imgproc::put_text(
                     &mut color_mat,
                     &text3,
                     Point::new(10, 90),
                     imgproc::FONT_HERSHEY_SIMPLEX,
-                    0.6,
-                    Scalar::new(0.0, 255.0, 0.0, 0.0),
+                    0.7,
+                    if pitch_ok {
+                        Scalar::new(0.0, 255.0, 0.0, 0.0)  // Xanh = OK
+                    } else {
+                        Scalar::new(0.0, 165.0, 255.0, 0.0)  // Cam = Cần điều chỉnh
+                    },
                     2,
                     imgproc::LINE_8,
                     false,
                 )?;
 
-                // Dòng 4: Surface Angle (góc bề mặt so với camera)
-                let text4 = format!("Surface Angle: {:.1} deg", smooth_surface_angle);
+                // Dòng 4: Trạng thái DOCKING
+                let status_text = if docking_ready {
+                    "STATUS: READY TO DOCK"
+                } else {
+                    "STATUS: ADJUSTING..."
+                };
                 imgproc::put_text(
                     &mut color_mat,
-                    &text4,
+                    status_text,
                     Point::new(10, 120),
                     imgproc::FONT_HERSHEY_SIMPLEX,
-                    0.6,
-                    Scalar::new(255.0, 255.0, 0.0, 0.0),
+                    0.8,
+                    status_color,
                     2,
                     imgproc::LINE_8,
                     false,
                 )?;
 
-                // In ra console để dễ theo dõi
+                // In ra console với độ chính xác cao
                 println!(
-                    "Tag {}: Dist={:.1}cm, Lateral={:.1}cm, Pitch={:.1}°, Surface={:.1}°",
-                    tag_id, smooth_tz, smooth_tx, smooth_pitch, smooth_surface_angle
+                    "Tag {}: Dist={:.1}cm, Lateral={:.2}mm {}, Pitch={:.2}° {} | {}",
+                    tag_id,
+                    smooth_tz,
+                    smooth_tx,
+                    if lateral_ok { "[OK]" } else { "[!]" },
+                    smooth_pitch,
+                    if pitch_ok { "[OK]" } else { "[!]" },
+                    if docking_ready { "✓ READY" } else { "⚠ ADJUSTING" }
                 );
             }
         }
